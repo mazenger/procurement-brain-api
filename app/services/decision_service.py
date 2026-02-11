@@ -72,7 +72,7 @@ def _build_parts_bundle(
     """For each CUSTOMER_DATA row, look up its SE_PARTS record and return a bundle."""
     bundle = []
     for inv in inventory_rows:
-        part = db.query(PartSnapshot).get(inv.com_id)
+        part = db.get(PartSnapshot,inv.com_id)
         bundle.append({
             "part_data": _build_part_data(part),
             "inventory_data": _build_inventory_data(inv),
@@ -121,7 +121,7 @@ def compute_recommendation(
        and insert one Decision row per part
     4. Stores each decision with full audit trail
     """
-    user_session = db.query(UserInputSession).get(session_id)
+    user_session = db.get(UserInputSession,session_id)
     user_context = _build_user_context(user_session)
 
     # Fall back to session-stored values when caller didn't provide explicit ones
@@ -136,7 +136,7 @@ def compute_recommendation(
 
     if inv:
         # ── Single-part path ──────────────────────────────────────────
-        part = db.query(PartSnapshot).get(inv.com_id)
+        part = db.get(PartSnapshot,inv.com_id)
 
         llm_result = generate_llm_decision(
             part_data=_build_part_data(part) or None,
@@ -164,7 +164,7 @@ def compute_recommendation(
             )
         else:
             for inv in inv_rows:
-                part_snapshot = db.query(PartSnapshot).get(inv.com_id)
+                part_snapshot = db.get(PartSnapshot,inv.com_id)
                 llm_result = generate_llm_decision(
                     part_data=_build_part_data(part_snapshot) or None,
                     inventory_data=_build_inventory_data(inv) or None,

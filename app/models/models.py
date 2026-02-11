@@ -1,15 +1,21 @@
+import os
 from sqlalchemy import Column, Integer, BigInteger, String, Float, Boolean, Text, DateTime, Sequence
 from sqlalchemy.sql import func
 from app.config import Base
 
+# When running against Oracle, tables live in schema 'A156475'.
+# For local dev (SQLite), schemas are not supported — omit them.
+_USE_SCHEMA = bool(os.getenv("ORACLE_DSN"))
+_SCHEMA_ARGS = {'schema': 'A156475'} if _USE_SCHEMA else {}
+
 
 class PartSnapshot(Base):
     __tablename__ = "se_parts"
-    __table_args__ = {'schema': 'A156475'}
+    __table_args__ = _SCHEMA_ARGS
     # SE_parts fields
     com_id = Column(BigInteger, primary_key=True, nullable=False)
     lifecycle_status = Column(String(100))
-    predicted_obsolescence_year = Column(Integer)  # Could also be Float if numeric
+    predicted_obsolescence_year = Column(Integer)
     lifecycle_risk = Column(String(50))
     rohs_risk = Column(String(50))
     multi_sourcing_risk = Column(String(50))
@@ -21,7 +27,7 @@ class PartSnapshot(Base):
 
 class CUSTOMER_DATA(Base):
     __tablename__ = "customer_data"
-    __table_args__ = {'schema': 'A156475'}
+    __table_args__ = _SCHEMA_ARGS
     # Composite Primary Key
     bom_id = Column(String(100), primary_key=True, nullable=False)
     com_id = Column(BigInteger, primary_key=True, nullable=False)
@@ -57,12 +63,12 @@ class Decision(Base):
     __tablename__ = 'DECISIONS'
 
     decision_id = Column(Integer, Sequence('decisions_id_seq'), primary_key=True)
-    session_id = Column(String(128), nullable=True, index=True)  # Link to UserInputSession for audit
+    session_id = Column(String(128), nullable=True, index=True)
     part_number = Column(String(128), nullable=False, index=True)
     recommendation = Column(String(255), nullable=False)
     confidence = Column(Float, nullable=False)
     rationale = Column(Text, nullable=True)
-    scores_json = Column(Text, nullable=True)  # JSON of all component scores
-    user_context_json = Column(Text, nullable=True)  # JSON of user input context applied
-    scenarios_json = Column(Text, nullable=True)  # JSON of scenario simulation results
+    scores_json = Column(Text, nullable=True)
+    user_context_json = Column(Text, nullable=True)
+    scenarios_json = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

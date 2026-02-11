@@ -18,7 +18,7 @@ def store_user_input(db: Session, chat_input: ChatInput) -> UserInputSession:
     Now handles all user context fields: budget, risk_tolerance, alt_supplier_ok,
     time_horizon_weeks, and additional_notes.
     """
-    session = db.query(UserInputSession).get(chat_input.session_id)
+    session = db.get(UserInputSession,chat_input.session_id)
     if session is None:
         session = UserInputSession(
             session_id=chat_input.session_id,
@@ -63,7 +63,7 @@ def _float_to_risk_tolerance(value):
 
 def analyze_input(db: Session, session_id: str) -> ClarifyingQuestionsResponse:
     """Load the stored session, analyze it, persist extracted data, and return clarifying questions."""
-    session = db.query(UserInputSession).get(session_id)
+    session = db.get(UserInputSession,session_id)
     if session is None:
         raise ValueError(f"Session '{session_id}' not found. Call /chat/input first.")
 

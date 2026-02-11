@@ -1,17 +1,23 @@
 import os
-import cx_Oracle
 import openai
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import sessionmaker, declarative_base
-from dotenv import load_dotenv 
+from sqlalchemy.pool import StaticPool
+from dotenv import load_dotenv
 env_path = os.path.join(os.path.dirname(__file__), ".env")
 load_dotenv(env_path)
 
+# cx_Oracle is only needed when connecting to Oracle DB (production).
+# For local dev (SQLite fallback) it is not required.
+try:
+    import cx_Oracle
+except ImportError:
+    cx_Oracle = None
 
 # OpenAI client configuration
 openai_client = openai.OpenAI(
-    api_key=os.getenv("llm_api_key"),
-    base_url=os.getenv("llm_base_url")
+    api_key=os.getenv("llm_api_key", "sk-placeholder"),
+    base_url=os.getenv("llm_base_url", "https://api.openai.com/v1")
 )
 
 # SQLAlchemy Declarative Base shared across models
@@ -27,6 +33,8 @@ ORACLE_ENCODING = os.getenv("ORACLE_ENCODING", "UTF-8")
 def _build_db_url() -> str:
     # Use EZCONNECT if provided. Fall back to sqlite for local dev.
     if ORACLE_DSN and ORACLE_USER and ORACLE_PASSWORD:
+        if cx_Oracle is None:
+            raise ImportError("cx_Oracle is required for Oracle DB connections. Install with: pip install cx_Oracle")
         # Parse host:port/service_name and build a proper DSN with service_name
         host_port, service_name = ORACLE_DSN.rsplit("/", 1)
         host, port = host_port.split(":")
@@ -37,8 +45,18 @@ def _build_db_url() -> str:
 
 DATABASE_URL = _build_db_url()
 
-# Create engine and session factory
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# Create engine and session factory.
+# For in-memory SQLite, use StaticPool so all connections share the same DB.
+_is_sqlite_memory = DATABASE_URL == "sqlite:///:memory:"
+if _is_sqlite_memory:
+    engine = create_engine(
+        DATABASE_URL,
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+else:
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
 def get_db():
