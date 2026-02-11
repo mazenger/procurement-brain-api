@@ -81,17 +81,20 @@ Content-Type: application/json
 
 ### POST `/chat/analyze`
 
-Analyze user input to extract signals and identify missing information. Returns clarifying questions that should be asked before making a decision.
+Analyze a previously stored session. Reads the question and context from the session created by `/chat/input`, extracts signals via the LLM, identifies missing information, **persists extracted data** (e.g. `part_number`, `product_line`) back into the session, and returns clarifying questions.
 
 #### Request
 
-**Body Parameters:** Same as `/chat/input`
+**Body Parameters:**
+
+| Parameter | Type | Required | Description |
+|-----------|------|----------|-------------|
+| `session_id` | string | Yes | Session ID from a prior `/chat/input` call |
 
 **Example Request:**
 ```json
 {
-  "session_id": "sess-2024-002",
-  "question": "Should I buy $2M worth of microcontrollers? Inventory is at 60% and lead times are increasing in Asia."
+  "session_id": "sess-2024-001"
 }
 ```
 
@@ -100,7 +103,7 @@ Analyze user input to extract signals and identify missing information. Returns 
 **Success (200 OK):**
 ```json
 {
-  "session_id": "sess-2024-002",
+  "session_id": "sess-2024-001",
   "has_missing_info": true,
   "missing_fields": [
     {
@@ -124,8 +127,16 @@ Analyze user input to extract signals and identify missing information. Returns 
     "inventory_percent": 60,
     "lead_time_concern": true,
     "region": "Asia",
-    "part_category": "microcontroller"
+    "part_category": "microcontroller",
+    "product_line": "microcontrollers"
   }
+}
+```
+
+**Error (404 Not Found):**
+```json
+{
+  "detail": "Session 'sess-missing' not found. Call /chat/input first."
 }
 ```
 
@@ -137,6 +148,8 @@ Analyze user input to extract signals and identify missing information. Returns 
 | `has_missing_info` | boolean | True if clarifying questions are needed |
 | `missing_fields` | array | List of missing fields with questions |
 | `extracted_data` | object | Data extracted from the natural language question |
+
+**Side-effects:** Extracted `part_number`, `product_line`, `budget_limit`, `risk_tolerance`, `alt_supplier_ok`, and `time_horizon_weeks` are persisted back into the `USER_INPUT_SESSIONS` row so the `/decision/` endpoint can read them automatically.
 
 **Extracted Data Fields:**
 
@@ -159,11 +172,12 @@ The system uses LLM-based extraction (with regex fallback) to identify:
 
 ### POST `/decision/`
 
-Compute a procurement decision. Provide at least one of `part_number` or `product_line`.
+Compute procurement decisions. Reads `part_number` / `product_line` from the session (set by `/chat/analyze`). You can also pass them explicitly as overrides.
 
-- **part_number** → single-part analysis via SE_PARTS
-- **product_line** → analyses ALL parts in that product line from CUSTOMER_DATA
+- **part_number** → single-part decision (returns 1 result)
+- **product_line** → one decision **per part** in that product line
 - **Both provided** → `part_number` takes priority; falls back to `product_line` if not found in SE_PARTS
+- **Neither provided** → values are read from the session automatically
 
 #### Request
 
@@ -176,13 +190,18 @@ Content-Type: application/json
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `session_id` | string | Yes | The user session ID (must exist in USER_INPUT_SESSIONS) |
-| `part_number` | string | No* | The part identifier (com_id from SE_PARTS) |
-| `product_line` | string | No* | Product line to evaluate from CUSTOMER_DATA |
+| `session_id` | string | Yes | Session ID (part_number/product_line read from session if not overridden) |
+| `part_number` | string | No | Optional override: part identifier (com_id from SE_PARTS) |
+| `product_line` | string | No | Optional override: product line to evaluate from CUSTOMER_DATA |
 
-\* At least one of `part_number` or `product_line` must be provided.
+**Example — Session only (reads part_number/product_line from /chat/analyze):**
+```json
+{
+  "session_id": "sess-2024-001"
+}
+```
 
-**Example — Single part:**
+**Example — Explicit single part override:**
 ```json
 {
   "session_id": "sess-2024-001",
@@ -190,58 +209,124 @@ Content-Type: application/json
 }
 ```
 
-**Example — Product line:**
+**Example — Explicit product line override:**
 ```json
 {
   "session_id": "sess-2024-001",
-  "product_line": "microcontrollers"
-}
-```
-
-**Example — Both (part_number takes priority):**
-```json
-{
-  "session_id": "sess-2024-001",
-  "part_number": "12345678",
   "product_line": "microcontrollers"
 }
 ```
 
 #### Response
 
-**Success (200 OK):**
+**Success (200 OK) — Single part:**
 ```json
 {
-  "recommendation": "BUY — Replenish inventory across the microcontrollers product line to mitigate rising lead-time risk",
-  "confidence": 0.78,
-  "rationale": "### Recommendation Summary\n\nAfter analysing all 5 parts in the **microcontrollers** product line...\n\n| Part | Lifecycle | Inventory | Lead-time Trend | BOM Criticality |\n|------|-----------|-----------|-----------------|-----------------|\n| 12345 | Active | 120 / 200 | Rising | High |\n| 12346 | At Risk | 45 / 100 | Rising | Medium |\n...\n\n### Key Risk Factors\n- 3 of 5 parts have on-hand below safety stock\n- Lead-time trends are rising across the board\n\n### Next Steps\n1. Initiate purchase orders for the 3 critical parts\n2. Confirm lead times with suppliers\n3. Re-evaluate in 4 weeks",
-  "user_context_applied": {
-    "budget_limit": 2000000,
-    "risk_tolerance": "low",
-    "alt_supplier_ok": true,
-    "time_horizon_weeks": 12
-  }
+  "session_id": "sess-2024-001",
+  "total_parts": 1,
+  "decisions": [
+    {
+      "part_number": "12345678",
+      "recommendation": "BUY — Replenish inventory to mitigate rising lead-time risk",
+      "confidence": 0.82,
+      "rationale": "### Recommendation Summary\n\nPart 12345678 shows rising lead times...",
+      "actionable_advice": [
+        {
+          "action": "BUY",
+          "title": "Immediate Buy ($250k)",
+          "detail": "Purchase 5,000 units at $50/unit from primary supplier within 2 weeks..."
+        },
+        {
+          "action": "WAIT",
+          "title": "Wait 14 days",
+          "detail": "Monitor lead-time trends for 2 weeks. If lead times stabilize..."
+        },
+        {
+          "action": "RE-SOURCE",
+          "title": "Re-source: Alt supplier available",
+          "detail": "Qualified alt supplier can deliver 3,000 units at $52/unit in 10 days..."
+        }
+      ],
+      "user_context_applied": {
+        "budget_limit": 2000000,
+        "risk_tolerance": "low",
+        "alt_supplier_ok": true,
+        "time_horizon_weeks": 12
+      }
+    }
+  ]
 }
 ```
 
-**Response Fields:**
+**Success (200 OK) — Product line (multiple parts):**
+```json
+{
+  "session_id": "sess-2024-001",
+  "total_parts": 3,
+  "decisions": [
+    {
+      "part_number": "STM32F407VGT6",
+      "recommendation": "BUY — secure supply before lead-time extends further",
+      "confidence": 0.82,
+      "rationale": "...",
+      "actionable_advice": [...],
+      "user_context_applied": {...}
+    },
+    {
+      "part_number": "STM32F103C8T6",
+      "recommendation": "WAIT — pricing expected to drop",
+      "confidence": 0.71,
+      "rationale": "...",
+      "actionable_advice": [...],
+      "user_context_applied": {...}
+    },
+    {
+      "part_number": "STM32L476RGT6",
+      "recommendation": "RE-SOURCE — alternative available at lower cost",
+      "confidence": 0.65,
+      "rationale": "...",
+      "actionable_advice": [...],
+      "user_context_applied": {...}
+    }
+  ]
+}
+```
+
+**Response Fields (outer):**
 
 | Field | Type | Description |
 |-------|------|-------------|
+| `session_id` | string | Echo of the session ID |
+| `total_parts` | integer | Number of parts analysed |
+| `decisions` | array | List of per-part decision objects |
+
+**Response Fields (per decision):**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `part_number` | string | Part number / identifier this decision applies to |
 | `recommendation` | string | LLM-generated recommendation (BUY/WAIT/RE-SOURCE with context) |
 | `confidence` | float | Confidence level (0.0 to 1.0) |
-| `rationale` | string | LLM-generated markdown explanation with risk factors, analysis, and next steps |
+| `rationale` | string | LLM-generated markdown explanation with risk factors and next steps |
+| `actionable_advice` | array | Detailed advice for all 3 actions (BUY, WAIT, RE-SOURCE) |
 | `user_context_applied` | object | User preferences that influenced the decision |
+
+**Actionable Advice Fields:**
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `action` | string | One of: BUY, WAIT, RE-SOURCE |
+| `title` | string | Short title with key figure, e.g. "Immediate Buy ($800k)" |
+| `detail` | string | Specific advice with dollar amounts, quantities, timelines |
 
 **Decision Flow:**
 
-All part, inventory, and user-context data is passed directly to the LLM, which evaluates lifecycle risk, lead-time trends, inventory health, forecast outlook, and BOM criticality to determine the best action.
+For each part, part data (SE_PARTS), inventory data (CUSTOMER_DATA), and user context are passed directly to the LLM, which evaluates lifecycle risk, lead-time trends, inventory health, forecast outlook, and BOM criticality to determine the best action. Each part gets its own LLM call and its own row in the DECISIONS table.
 
 **Error Responses:**
 
 | Status | Description |
 |--------|-------------|
-| 422 | Validation error — neither `part_number` nor `product_line` provided |
 | 500 | Internal server error (e.g., database connection issue, LLM failure) |
 
 ---

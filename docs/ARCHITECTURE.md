@@ -22,9 +22,10 @@ Procurement Brain is a FastAPI-based backend service that provides AI-powered pr
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                              API LAYER                                   │
 │                         FastAPI Application                              │
-│  ┌─────────────┐  ┌─────────────┐  ┌─────────────────────────────────┐  │
-│  │ /chat/input │  │/chat/analyze│  │ /decision/{part}/{session}      │  │
-│  └─────────────┘  └─────────────┘  └─────────────────────────────────┘  │
+│  ┌─────────────┐  ┌─────────────┐  ┌──────────────────┐               │
+│  │ /chat/input │  │/chat/analyze│  │ POST /decision/  │               │
+│  │  (POST)     │─▶│  (POST)     │─▶│  (session_id)    │               │
+│  └─────────────┘  └─────────────┘  └──────────────────┘               │
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
@@ -32,7 +33,7 @@ Procurement Brain is a FastAPI-based backend service that provides AI-powered pr
 │                           SERVICE LAYER                                  │
 │  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────────┐   │
 │  │ Input Capture    │  │ Decision Engine  │  │ Chat Service         │   │
-│  │ Service (LLM)    │  │ (LLM-powered)   │  │                      │   │
+│  │ Service (LLM)    │  │ (LLM-powered)    │   │                      │   │
 │  └──────────────────┘  └──────────────────┘  └──────────────────────┘   │
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
@@ -55,11 +56,11 @@ Procurement Brain is a FastAPI-based backend service that provides AI-powered pr
 The API layer handles HTTP requests and responses using FastAPI.
 
 #### `chat.py`
-- **POST /chat/input**: Stores user questions and context
-- **POST /chat/analyze**: Analyzes input and returns clarifying questions
+- **POST /chat/input**: Stores user questions and context (part_number, product_line, budget, etc.) into `USER_INPUT_SESSIONS`
+- **POST /chat/analyze**: Accepts `session_id` only. Loads the stored session, extracts signals via LLM, **persists extracted `part_number`/`product_line` back** into the session, and returns clarifying questions
 
 #### `decision.py`
-- **GET /decision/{part_number}/{session_id}**: Computes and returns procurement decision
+- **POST /decision/**: Accepts `session_id` (with optional `part_number`/`product_line` overrides). Reads part_number/product_line from the session if not explicitly provided. Returns a list of per-part decisions
 
 ### 2. Service Layer (`app/services/`)
 
@@ -86,13 +87,11 @@ Responsible for parsing natural language questions and extracting structured dat
 Orchestrates the decision-making process.
 
 **Flow:**
-1. Load part data from `SE_PARTS`
-2. Load inventory data from `CUSTOMER_DATA`
-3. Load user session from `USER_INPUT_SESSIONS`
-4. Pass all raw data directly to the LLM
-5. LLM analyses risk, scenarios, and user context to decide the action
-6. Store decision with full audit trail
-7. Return decision response
+1. Load `UserInputSession` — read `part_number` / `product_line` from session if not explicitly provided
+2. **Single-part path**: If `part_number` resolves in `SE_PARTS` → load part + inventory data → call LLM → insert 1 Decision row
+3. **Product-line path**: If `product_line` is set → query all `CUSTOMER_DATA` rows for that product line → **loop through each part individually** → call LLM per part → insert 1 Decision row per part
+4. Each Decision stores: recommendation, confidence, rationale, actionable_advice, user_context
+5. Return list of Decision objects
 
 #### LLM Reasoning Layer (`llm_reasoning.py`)
 The core decision engine. Receives raw data and returns a structured procurement action.
@@ -100,7 +99,8 @@ The core decision engine. Receives raw data and returns a structured procurement
 **Features:**
 - Builds a comprehensive prompt with part data, inventory data, and user context
 - LLM evaluates lifecycle risk, lead-time trends, inventory health, forecast outlook, and BOM criticality
-- Returns a structured JSON decision: `action` (BUY/WAIT/RE-SOURCE), `confidence`, `recommendation`, `rationale`
+- Returns a structured JSON decision: `action` (BUY/WAIT/RE-SOURCE), `confidence`, `recommendation`, `rationale`, `actionable_advice`
+- `actionable_advice` includes detailed advice for all 3 actions with dollar amounts, quantities, and timelines
 - Falls back to rule-based decision on failure
 - Supports follow-up question answering
 
@@ -133,15 +133,18 @@ The core decision engine. Receives raw data and returns a structured procurement
 ├─────────────────────┤     ├─────────────────────┤
 │ session_id (PK)     │◄────│ session_id (FK)     │
 │ question            │     │ decision_id (PK)    │
-│ budget              │     │ part_number         │
-│ risk_tolerance      │     │ recommendation      │
-│ alt_supplier_ok     │     │ confidence          │
-│ time_horizon_weeks  │     │ rationale           │
-│ created_at          │     │ scores_json         │
-└─────────────────────┘     │ user_context_json   │
-                            │ scenarios_json      │
-                            │ created_at          │
+│ part_number         │     │ part_number         │
+│ product_line        │     │ recommendation      │
+│ budget              │     │ confidence          │
+│ risk_tolerance      │     │ rationale           │
+│ alt_supplier_ok     │     │ scores_json         │
+│ time_horizon_weeks  │     │ user_context_json   │
+│ created_at          │     │ scenarios_json      │
+└─────────────────────┘     │ created_at          │
                             └─────────────────────┘
+
+Note: For product-line decisions, multiple DECISIONS rows
+are created (one per part) linked to the same session_id.
 ```
 
 #### External Integrations
@@ -160,58 +163,66 @@ The core decision engine. Receives raw data and returns a structured procurement
 
 ## Data Flow
 
-### Decision Request Flow
+### Decision Request Flow (Chained Session-Based)
 
 ```
-1. User Question
-   "Should I buy $2M of microcontrollers? Inventory is 60%..."
-                    │
-                    ▼
-2. Input Capture Stage
+1. POST /chat/input
+   User sends question + optional context
    ┌─────────────────────────────────────┐
-   │ Extract: budget=$2M, inventory=60%  │
-   │ Missing: risk_tolerance, time_horizon│
+   │ Store in USER_INPUT_SESSIONS:       │
+   │ session_id, question, part_number,  │
+   │ product_line, budget, etc.          │
    └─────────────────────────────────────┘
                     │
                     ▼
-3. User Provides Missing Info
-   risk_tolerance=low, time_horizon=12 weeks
-                    │
-                    ▼
-4. Store Session
+2. POST /chat/analyze  { "session_id": "..." }
    ┌─────────────────────────────────────┐
-   │ USER_INPUT_SESSIONS                 │
-   │ session_id, question, budget, etc.  │
+   │ Load stored session                 │
+   │ LLM extracts: budget=$2M,          │
+   │   product_line=microcontrollers,   │
+   │   inventory=60%, region=Asia       │
+   │ Persist extracted data back into   │
+   │   the session (part_number, etc.)  │
+   │ Identify missing fields            │
+   │ Return clarifying questions        │
    └─────────────────────────────────────┘
                     │
                     ▼
-5. Decision Request
-   GET /decision/{part_number}/{session_id}
+3. (Optional) User provides missing info
+   via another /chat/input call to update session
                     │
                     ▼
-6. Load Data
+4. POST /decision/  { "session_id": "..." }
    ┌─────────────────────────────────────┐
-   │ SE_PARTS: lifecycle, trends, risks  │
-   │ CUSTOMER_DATA: on-hand, BOM data    │
-   │ USER_INPUT_SESSIONS: preferences    │
+   │ Read part_number / product_line     │
+   │ from session (or use overrides)     │
+   └─────────────────────────────────────┘
+                    │
+            ┌───────┴───────┐
+            ▼               ▼
+   Single-part path    Product-line path
+   (1 part found)      (N parts found)
+            │               │
+            ▼               ▼
+5. For EACH part:
+   ┌─────────────────────────────────────┐
+   │ Load SE_PARTS + CUSTOMER_DATA      │
+   │ Call LLM with part + inventory +   │
+   │   user context                     │
+   │ LLM returns: action, confidence,   │
+   │   recommendation, rationale,       │
+   │   actionable_advice (BUY/WAIT/     │
+   │   RE-SOURCE with $ and timelines)  │
    └─────────────────────────────────────┘
                     │
                     ▼
-7. LLM Decision
+6. Store & Return Decisions
    ┌─────────────────────────────────────┐
-   │ All raw data sent to the LLM       │
-   │ LLM evaluates risk factors,        │
-   │ scenarios, and user preferences    │
-   │ Returns: action, confidence,       │
-   │          recommendation, rationale │
+   │ 1 DECISIONS row per part            │
+   │ Return DecisionListResponse:        │
+   │   { session_id, total_parts,        │
+   │     decisions: [...] }              │
    └─────────────────────────────────────┘
-                    │
-                    ▼
-8. Store & Return Decision
-    ┌─────────────────────────────────────┐
-    │ DECISIONS table (audit trail)       │
-    │ Return JSON response to client      │
-    └─────────────────────────────────────┘
 ```
 
 ---
