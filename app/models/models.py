@@ -66,3 +66,5 @@ class Decision(Base):
     user_context_json = Column(Text, nullable=True)  # JSON of user input context applied
     scenarios_json = Column(Text, nullable=True)  # JSON of scenario simulation results
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+

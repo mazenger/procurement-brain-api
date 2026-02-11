@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import engine, Base
-from app.api import chat, decision
+from app.api import chat, decision, bom_parts
 
 app = FastAPI(title="Procurement Brain")
 
@@ -23,6 +23,7 @@ def on_startup():
 
 app.include_router(chat.router)
 app.include_router(decision.router)
+app.include_router(bom_parts.router)
 
 
 if __name__ == "__main__":

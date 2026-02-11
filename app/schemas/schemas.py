@@ -69,3 +69,13 @@ class DecisionListResponse(BaseModel):
     session_id: str
     total_parts: int
     decisions: List[DecisionResponse]
+
+class BomComponentDecision(BaseModel):
+    RECOMMENDATION_ACTION: str | None
+    BOM_ID: str | None
+    SE_PN: str | None
+    CPN: str | None
+    PRODUCT_LINE: str | None
+    SE_MAN: str | None
+    RECOMMENDATION: str | None
+    RATIONALE: str | None
