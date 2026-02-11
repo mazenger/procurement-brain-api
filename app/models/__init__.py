@@ -1,1 +1,1 @@
-from .models import PartSnapshot, InternalInventory, UserInputSession, Decision
+from .models import PartSnapshot, CUSTOMER_DATA, UserInputSession, Decision

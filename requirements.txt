@@ -3,3 +3,5 @@ uvicorn[standard]>=0.22.0
 SQLAlchemy>=1.4
 cx_Oracle>=8.3
 pydantic>=1.10
+openai>=1.0.0
+python-dotenv>=1.0.0

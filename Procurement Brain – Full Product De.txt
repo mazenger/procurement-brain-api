@@ -1,0 +1,171 @@
+Procurement Brain – Full Product Design (Updated with User Input Stage and Interactive Chat)
+1. Product Vision
+Procurement Brain is an AI-powered decision intelligence platform that transforms procurement from reactive execution into proactive strategy.
+Mission:
+Enable procurement leaders to make confident, defensible buy / wait / re-source decisions by synthesizing market intelligence with internal operational reality and user-provided context.
+North Star:
+Every material purchasing decision has a clear recommendation, quantified risk, documented rationale, and incorporates user-defined priorities.
+________________________________________
+2. Target Users & Personas
+Primary Personas
+Procurement Strategist (Power User)
+•	Owns sourcing strategy and supplier risk
+•	Evaluated on cost savings, continuity, and resilience
+Category Manager / Buyer (Daily User)
+•	Executes purchase decisions
+•	Needs speed, clarity, and justification
+Supply Chain Executive (Decision Approver)
+•	Cares about line-down risk, cash flow, and long-term exposure
+________________________________________
+3. Core Use Cases
+1.	Single-Part Decision
+o	Accepts natural language questions from users, e.g.:
+“Lead times for my critical microcontrollers are creeping up in Asia, inventory is 60%, and Q4 forecast increased 15%—should I buy $2M worth of stock now or wait?”
+o	System asks clarifying questions if needed to capture missing information
+2.	Portfolio Review
+o	Identify top 5–10 parts that require action this week
+3.	Budget-Constrained Planning
+o	Optimize purchases under a fixed cash limit
+4.	Risk What-If Simulation
+o	Understand impact of delays, shortages, or forecast changes
+________________________________________
+4. High-Level Architecture (Updated with Interactive Chat)
+User submits raw question (natural language)
+      │
+      ▼
+┌──────────────────────┐
+│ Input Capture Stage   │ <- Extracts known signals, identifies missing info
+│ (Clarifying Questions)│
+└─────────────┬────────┘
+              │
+              ▼
+┌───────────────┐
+│ Preprocessing │ <- Normalizes data, maps to canonical fields
+└──────┬────────┘
+       │
+       ▼
+┌───────────────┐
+│ Decision Engine│ <- Considers internal, market, and user input
+└──────┬────────┘
+       │
+┌───────────────┐
+│ LLM Reasoning │ <- Generates clear, business-friendly explanation
+└──────┬────────┘
+       ▼
+Action Compass Chat Output (Recommendation + Rationale)
+________________________________________
+5. Data Ingestion Layer
+External Data Sources
+•	SiliconExpert (Lifecycle, EOL, inventory, geo risk)
+•	Pricing indices
+•	Lead-time benchmarks
+Internal Data Sources
+•	ERP (inventory, open POs)
+•	MRP (demand, forecast)
+•	Finance systems (cash constraints)
+Ingestion Strategy
+•	Batch + incremental sync
+•	Canonical data model
+•	Timestamped snapshots for backtesting
+________________________________________
+6. Canonical Data Model (Simplified)
+Part Snapshot
+•	part_number
+•	manufacturer
+•	lifecycle_status
+•	lead_time_weeks
+•	price_trend
+•	inventory_trend
+•	geo_risk_map
+Internal State
+•	on_hand_qty
+•	monthly_consumption
+•	inventory_coverage_months
+•	forecast_delta
+•	criticality_score
+User Input Context
+•	raw_question_text
+•	budget_limit
+•	alternative_suppliers_ok
+•	risk_tolerance
+•	time_horizon_weeks
+•	additional_notes
+________________________________________
+7. Intelligence Layer (Core IP)
+7.1 Risk Scoring Engine
+•	Calculates normalized scores (0–100) for market risk, supply continuity, and financial exposure
+•	Incorporates user-defined constraints as weights
+7.2 Scenario Simulation Engine
+•	Generates scenarios: BUY, WAIT, RE-SOURCE
+•	Considers user budget, risk tolerance, and time horizon
+•	Outputs expected cost, stockout probability, cash impact
+7.3 Decision Engine
+•	Deterministic rule + score matrix
+•	Produces primary recommendation + confidence
+•	Logs rationale for audit
+•	Integrates user input context to personalize decision
+7.4 LLM Reasoning Layer
+•	Explains decision in plain language
+•	Answers follow-up queries
+•	Cites inputs including user-defined constraints and raw question text
+________________________________________
+8. User Experience Design (Updated for Interactive Chat)
+Chat Interface Flow
+1.	User submits initial question in natural language (e.g., microcontroller lead time scenario).
+2.	Chatbot parses the question, extracts known data, and identifies missing information.
+3.	Chatbot asks clarifying questions to capture user input:
+o	Maximum budget
+o	Alternative suppliers acceptable?
+o	Risk tolerance (Low / Medium / High)
+o	Time horizon (immediate / short-term / long-term)
+4.	User responds; data stored in UserInputSession.
+5.	Decision Engine computes recommendation considering internal, market, and user context.
+6.	LLM generates a conversational explanation.
+7.	Chatbot outputs actionable recommendation with rationale.
+Part Detail View
+•	Timeline of signals
+•	Decision history
+•	Confidence & risk indicators
+•	User constraints reflected in reasoning
+________________________________________
+9. Decision Transparency & Audit
+•	Every decision stores: inputs (market, internal, user input), scores, rules triggered, and final recommendation
+•	Supports internal audit, post-mortem analysis, and model improvement
+________________________________________
+10. Learning Loop
+•	Feedback from user overrides and outcomes
+•	Weight tuning, threshold calibration
+•	Scenario probability refinement
+________________________________________
+11. Security & Enterprise Readiness
+•	Role-based access
+•	Data isolation per tenant
+•	SOC2-ready architecture
+•	Explainability by design
+________________________________________
+12. Deployment Model
+•	SaaS (multi-tenant)
+•	Optional private cloud
+•	API-first integration
+________________________________________
+13. Roadmap
+Phase 1 – Decision MVP
+•	Single-part decisions
+•	Deterministic logic
+•	Chat explanation
+•	Interactive user input stage integrated
+Phase 2 – Portfolio Intelligence
+•	Budget optimization
+•	Cross-part risk
+•	Multi-part user input preferences
+Phase 3 – Autonomous Actions
+•	Auto-recommend POs
+•	Supplier negotiation hints
+•	Full interactive user input personalization
+________________________________________
+14. Product Differentiation Summary
+•	Decision system, not a dashboard
+•	Explainable AI with user input context
+•	Strategy-first, not data-first
+•	Personalized recommendations that reflect user priorities
+
